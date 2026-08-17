@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Home | QuizMaster{% endblock %}
+
+{% block content %}
+<!-- ================= HERO ================= -->
+<section class="hero rounded-4 p-5 mb-5 text-center">
+    <h1 class="display-5 fw-bold text-balance">Online Quiz &amp; Examination System</h1>
+    <p class="lead mx-auto mt-3" style="max-width: 640px;">
+        Attempt subject-wise quizzes, get instant auto-graded results, and track your
+        performance over time. A complete exam platform for students and administrators.
+    </p>
+    <div class="d-flex justify-content-center gap-3 mt-4 flex-wrap">
+        {% if session.get('user_id') and session.get('role') != 'admin' %}
+            <a href="{{ url_for('quizzes') }}" class="btn btn-primary btn-lg">Browse Quizzes</a>
+        {% else %}
+            <a href="{{ url_for('register') }}" class="btn btn-primary btn-lg">Get Started</a>
+            <a href="{{ url_for('login') }}" class="btn btn-outline-light btn-lg">Student Login</a>
+        {% endif %}
+    </div>
+</section>
+
+<!-- ================= FEATURES ================= -->
+<section class="mb-5">
+    <div class="row g-4">
+        <div class="col-md-4">
+            <div class="card feature-card h-100 p-3">
+                <div class="card-body text-center">
+                    <i class="bi bi-ui-checks-grid feature-icon"></i>
+                    <h5 class="mt-3">MCQ Examinations</h5>
+                    <p class="text-muted mb-0">Answer multiple-choice questions with easy navigation and a live countdown timer.</p>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card feature-card h-100 p-3">
+                <div class="card-body text-center">
+                    <i class="bi bi-lightning-charge feature-icon"></i>
+                    <h5 class="mt-3">Instant Results</h5>
+                    <p class="text-muted mb-0">Scores are calculated automatically the moment you submit your quiz.</p>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card feature-card h-100 p-3">
+                <div class="card-body text-center">
+                    <i class="bi bi-graph-up-arrow feature-icon"></i>
+                    <h5 class="mt-3">Track Performance</h5>
+                    <p class="text-muted mb-0">Review previous attempts and visualise your progress with charts.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ================= FEATURED QUIZZES ================= -->
+{% if quizzes %}
+<section>
+    <h3 class="mb-4">Featured Quizzes</h3>
+    <div class="row g-4">
+        {% for quiz in quizzes %}
+        <div class="col-md-4">
+            <div class="card quiz-card h-100">
+                <div class="card-body">
+                    <span class="badge badge-category mb-2">{{ quiz.category or 'General' }}</span>
+                    <h5 class="card-title">{{ quiz.title }}</h5>
+                    <p class="card-text text-muted small">{{ quiz.description }}</p>
+                </div>
+                <div class="card-footer bg-transparent d-flex justify-content-between align-items-center">
+                    <span class="small text-muted"><i class="bi bi-clock me-1"></i>{{ quiz.duration }} min</span>
+                    {% if session.get('user_id') and session.get('role') != 'admin' %}
+                        <a href="{{ url_for('instructions', quiz_id=quiz.id) }}" class="btn btn-sm btn-primary">Start</a>
+                    {% else %}
+                        <a href="{{ url_for('login') }}" class="btn btn-sm btn-outline-primary">Login to attempt</a>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+{% endblock %}

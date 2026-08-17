@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}Questions | {{ quiz.title }}{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
+    <div>
+        <h2 class="mb-1">Questions: {{ quiz.title }}</h2>
+        <p class="text-muted mb-0">{{ questions|length }} question(s) in this quiz.</p>
+    </div>
+    <a href="{{ url_for('admin_quizzes') }}" class="btn btn-outline-secondary btn-sm">Back to Quizzes</a>
+</div>
+
+<div class="row g-4">
+    <!-- ============ ADD QUESTION FORM ============ -->
+    <div class="col-lg-5">
+        <div class="card">
+            <div class="card-header bg-transparent"><h5 class="mb-0">Add Question</h5></div>
+            <div class="card-body">
+                <form method="POST" action="{{ url_for('admin_add_question', quiz_id=quiz.id) }}">
+                    <div class="mb-3">
+                        <label class="form-label">Question Text</label>
+                        <textarea class="form-control" name="question_text" rows="2" required></textarea>
+                    </div>
+                    <div class="mb-2"><label class="form-label">Option A</label><input class="form-control" name="option_a" required></div>
+                    <div class="mb-2"><label class="form-label">Option B</label><input class="form-control" name="option_b" required></div>
+                    <div class="mb-2"><label class="form-label">Option C</label><input class="form-control" name="option_c" required></div>
+                    <div class="mb-3"><label class="form-label">Option D</label><input class="form-control" name="option_d" required></div>
+                    <div class="row">
+                        <div class="col-7 mb-3">
+                            <label class="form-label">Correct Answer</label>
+                            <select class="form-select" name="correct_answer" required>
+                                <option value="A">A</option>
+                                <option value="B">B</option>
+                                <option value="C">C</option>
+                                <option value="D">D</option>
+                            </select>
+                        </div>
+                        <div class="col-5 mb-3">
+                            <label class="form-label">Marks</label>
+                            <input type="number" min="1" class="form-control" name="marks" value="1" required>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary w-100"><i class="bi bi-plus-circle me-1"></i>Add Question</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============ EXISTING QUESTIONS ============ -->
+    <div class="col-lg-7">
+        {% if questions %}
+            {% for q in questions %}
+            <div class="card mb-3">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between">
+                        <h6 class="mb-2">Q{{ loop.index }}. {{ q.question_text }}</h6>
+                        <span class="badge bg-secondary align-self-start">{{ q.marks }} mark</span>
+                    </div>
+                    <ul class="list-unstyled small mb-3">
+                        <li class="{{ 'text-success fw-bold' if q.correct_answer == 'A' }}">A. {{ q.option_a }}</li>
+                        <li class="{{ 'text-success fw-bold' if q.correct_answer == 'B' }}">B. {{ q.option_b }}</li>
+                        <li class="{{ 'text-success fw-bold' if q.correct_answer == 'C' }}">C. {{ q.option_c }}</li>
+                        <li class="{{ 'text-success fw-bold' if q.correct_answer == 'D' }}">D. {{ q.option_d }}</li>
+                    </ul>
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#editModal{{ q.id }}">
+                            <i class="bi bi-pencil me-1"></i>Edit
+                        </button>
+                        <form method="POST" action="{{ url_for('admin_delete_question', question_id=q.id) }}"
+                              onsubmit="return confirm('Delete this question?');">
+                            <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash me-1"></i>Delete</button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ---- Edit modal for this question ---- -->
+            <div class="modal fade" id="editModal{{ q.id }}" tabindex="-1" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered">
+                    <div class="modal-content">
+                        <form method="POST" action="{{ url_for('admin_edit_question', question_id=q.id) }}">
+                            <div class="modal-header">
+                                <h5 class="modal-title">Edit Question</h5>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                            </div>
+                            <div class="modal-body">
+                                <div class="mb-3">
+                                    <label class="form-label">Question Text</label>
+                                    <textarea class="form-control" name="question_text" rows="2" required>{{ q.question_text }}</textarea>
+                                </div>
+                                <div class="mb-2"><label class="form-label">Option A</label><input class="form-control" name="option_a" value="{{ q.option_a }}" required></div>
+                                <div class="mb-2"><label class="form-label">Option B</label><input class="form-control" name="option_b" value="{{ q.option_b }}" required></div>
+                                <div class="mb-2"><label class="form-label">Option C</label><input class="form-control" name="option_c" value="{{ q.option_c }}" required></div>
+                                <div class="mb-3"><label class="form-label">Option D</label><input class="form-control" name="option_d" value="{{ q.option_d }}" required></div>
+                                <div class="row">
+                                    <div class="col-7 mb-2">
+                                        <label class="form-label">Correct Answer</label>
+                                        <select class="form-select" name="correct_answer" required>
+                                            {% for letter in ['A','B','C','D'] %}
+                                            <option value="{{ letter }}" {{ 'selected' if q.correct_answer == letter }}>{{ letter }}</option>
+                                            {% endfor %}
+                                        </select>
+                                    </div>
+                                    <div class="col-5 mb-2">
+                                        <label class="form-label">Marks</label>
+                                        <input type="number" min="1" class="form-control" name="marks" value="{{ q.marks }}" required>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="modal-footer">
+                                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                                <button type="submit" class="btn btn-primary">Save Changes</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        {% else %}
+        <div class="card"><div class="card-body text-center text-muted py-5">
+            No questions yet. Use the form to add the first question.
+        </div></div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

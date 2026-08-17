@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}My Profile | QuizMaster{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-7">
+        <div class="card">
+            <div class="card-body p-4">
+                <div class="text-center mb-4">
+                    <div class="profile-avatar mx-auto">{{ user.name[0]|upper }}</div>
+                    <h4 class="mt-3 mb-0">{{ user.name }}</h4>
+                    <p class="text-muted small">{{ user.email }}</p>
+                    <span class="badge bg-primary text-capitalize">{{ user.role }}</span>
+                </div>
+
+                <hr>
+
+                <!-- Update profile form -->
+                <form method="POST" action="{{ url_for('profile') }}">
+                    <div class="mb-3">
+                        <label for="name" class="form-label">Full Name</label>
+                        <input type="text" class="form-control" id="name" name="name"
+                               value="{{ user.name }}" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Email (cannot be changed)</label>
+                        <input type="email" class="form-control" value="{{ user.email }}" disabled>
+                    </div>
+                    <div class="mb-3">
+                        <label for="password" class="form-label">New Password</label>
+                        <input type="password" class="form-control" id="password" name="password"
+                               placeholder="Leave blank to keep current password" minlength="6">
+                        <div class="form-text">Only fill this if you want to change your password.</div>
+                    </div>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="bi bi-save me-1"></i>Save Changes
+                    </button>
+                </form>
+
+                <hr>
+                <p class="small text-muted mb-0">
+                    Member since {{ user.created_at.strftime('%d %b %Y') }}
+                </p>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

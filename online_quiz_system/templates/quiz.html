@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}Attempt | {{ quiz.title }}{% endblock %}
+
+{% block content %}
+<!--
+  The whole quiz is one HTML form. Each question is a "question-slide"
+  div; only one is visible at a time (controlled by quiz.js).
+  data-duration holds the quiz time (in minutes) for the JS timer.
+-->
+<div class="row g-4" id="quizApp"
+     data-duration="{{ quiz.duration }}"
+     data-total="{{ questions|length }}">
+
+    <!-- ============ LEFT: QUESTION AREA ============ -->
+    <div class="col-lg-8 order-2 order-lg-1">
+        <form id="quizForm" method="POST" action="{{ url_for('submit_quiz', quiz_id=quiz.id) }}">
+            {% for question in questions %}
+            <div class="card question-slide {% if not loop.first %}d-none{% endif %}"
+                 data-index="{{ loop.index0 }}">
+                <div class="card-body p-4">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <span class="badge bg-primary">Question {{ loop.index }} of {{ questions|length }}</span>
+                        <span class="small text-muted">{{ question.marks }} mark(s)</span>
+                    </div>
+
+                    <h5 class="mb-4">{{ question.question_text }}</h5>
+
+                    <!-- Options: radio buttons named q_<question id> -->
+                    {% set qid = question.id %}
+                    {% for letter, text in [('A', question.option_a), ('B', question.option_b), ('C', question.option_c), ('D', question.option_d)] %}
+                    <label class="option-label d-block mb-2" for="q{{ qid }}_{{ letter }}">
+                        <input class="form-check-input me-2 answer-input"
+                               type="radio"
+                               name="q_{{ qid }}"
+                               id="q{{ qid }}_{{ letter }}"
+                               value="{{ letter }}"
+                               data-qindex="{{ loop.index0 }}">
+                        <strong class="me-1">{{ letter }}.</strong> {{ text }}
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endfor %}
+
+            <!-- Navigation buttons -->
+            <div class="d-flex justify-content-between mt-3">
+                <button type="button" id="prevBtn" class="btn btn-outline-secondary" disabled>
+                    <i class="bi bi-arrow-left me-1"></i>Previous
+                </button>
+                <button type="button" id="nextBtn" class="btn btn-primary">
+                    Next<i class="bi bi-arrow-right ms-1"></i>
+                </button>
+                <button type="submit" id="submitBtn" class="btn btn-success d-none">
+                    <i class="bi bi-check2-circle me-1"></i>Submit Quiz
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <!-- ============ RIGHT: TIMER + NAVIGATOR ============ -->
+    <div class="col-lg-4 order-1 order-lg-2">
+        <div class="card sticky-lg-top" style="top: 1rem;">
+            <div class="card-body">
+                <!-- Countdown timer -->
+                <div class="text-center mb-3">
+                    <div class="small text-muted">Time Remaining</div>
+                    <div id="timer" class="timer-display">--:--</div>
+                </div>
+
+                <!-- Progress bar -->
+                <div class="progress mb-3" style="height: 8px;">
+                    <div id="progressBar" class="progress-bar" role="progressbar" style="width: 0%;"></div>
+                </div>
+
+                <!-- Question navigator grid -->
+                <div class="small text-muted mb-2">Questions</div>
+                <div id="navigator" class="d-flex flex-wrap gap-2">
+                    {% for question in questions %}
+                    <button type="button" class="nav-dot" data-goto="{{ loop.index0 }}">{{ loop.index }}</button>
+                    {% endfor %}
+                </div>
+
+                <hr>
+                <div class="small text-muted">
+                    <span class="legend-box answered"></span> Answered
+                    <span class="legend-box current ms-3"></span> Current
+                </div>
+
+                <button type="button" id="submitBtnSide" class="btn btn-success w-100 mt-3">
+                    <i class="bi bi-check2-circle me-1"></i>Submit Quiz
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Hidden confirm-submit modal -->
+<div class="modal fade" id="confirmModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Submit Quiz?</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-1">You have answered <strong id="answeredCount">0</strong>
+                    of <strong>{{ questions|length }}</strong> questions.</p>
+                <p class="text-muted small mb-0">Once submitted, you cannot change your answers.</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Keep Working</button>
+                <button type="button" id="confirmSubmit" class="btn btn-success">Yes, Submit</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<!-- Quiz logic: timer, navigation, auto-submit -->
+<script src="{{ url_for('static', filename='js/quiz.js') }}"></script>
+{% endblock %}

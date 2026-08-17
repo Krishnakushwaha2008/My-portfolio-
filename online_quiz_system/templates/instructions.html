@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Instructions | {{ quiz.title }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="card">
+            <div class="card-body p-4">
+                <span class="badge badge-category mb-2">{{ quiz.category or 'General' }}</span>
+                <h2 class="mb-1">{{ quiz.title }}</h2>
+                <p class="text-muted">{{ quiz.description }}</p>
+
+                <hr>
+
+                <!-- Quiz details grid -->
+                <div class="row text-center g-3 my-2">
+                    <div class="col-6 col-md-3">
+                        <div class="info-box">
+                            <i class="bi bi-question-circle"></i>
+                            <div class="fw-bold">{{ num_questions }}</div>
+                            <div class="small text-muted">Questions</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <div class="info-box">
+                            <i class="bi bi-clock"></i>
+                            <div class="fw-bold">{{ quiz.duration }} min</div>
+                            <div class="small text-muted">Duration</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <div class="info-box">
+                            <i class="bi bi-award"></i>
+                            <div class="fw-bold">{{ quiz.total_marks }}</div>
+                            <div class="small text-muted">Total Marks</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <div class="info-box">
+                            <i class="bi bi-check2-circle"></i>
+                            <div class="fw-bold">{{ quiz.passing_marks }}</div>
+                            <div class="small text-muted">Passing Marks</div>
+                        </div>
+                    </div>
+                </div>
+
+                <hr>
+
+                <h5>Instructions</h5>
+                <ul class="text-muted">
+                    <li>The quiz contains {{ num_questions }} multiple-choice questions.</li>
+                    <li>A countdown timer of {{ quiz.duration }} minutes starts as soon as you begin.</li>
+                    <li>The quiz will be submitted automatically when the timer reaches zero.</li>
+                    <li>You can move between questions using the Previous / Next buttons.</li>
+                    <li>Answered questions are highlighted in the question navigator.</li>
+                    <li>Do not refresh or close the browser during the exam.</li>
+                    <li>Click "Submit Quiz" once you are done. You cannot change answers after submitting.</li>
+                </ul>
+
+                <div class="d-flex gap-2 mt-4">
+                    <a href="{{ url_for('quizzes') }}" class="btn btn-outline-secondary">Back</a>
+                    {% if num_questions > 0 %}
+                        <a href="{{ url_for('start_quiz', quiz_id=quiz.id) }}" class="btn btn-primary flex-grow-1">
+                            <i class="bi bi-play-fill me-1"></i>Start Quiz Now
+                        </a>
+                    {% else %}
+                        <button class="btn btn-secondary flex-grow-1" disabled>No questions available</button>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

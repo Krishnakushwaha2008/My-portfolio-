@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Dashboard | QuizMaster{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+    <div>
+        <h2 class="mb-1">Welcome, {{ session.get('name') }}!</h2>
+        <p class="text-muted mb-0">Here is a quick summary of your activity.</p>
+    </div>
+    <a href="{{ url_for('quizzes') }}" class="btn btn-primary"><i class="bi bi-play-circle me-1"></i>Take a Quiz</a>
+</div>
+
+<!-- ================= STAT CARDS ================= -->
+<div class="row g-4 mb-5">
+    <div class="col-6 col-lg-3">
+        <div class="card stat-card h-100">
+            <div class="card-body">
+                <i class="bi bi-collection stat-icon"></i>
+                <h3 class="mb-0">{{ stats.total_quizzes }}</h3>
+                <p class="text-muted mb-0 small">Available Quizzes</p>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="card stat-card h-100">
+            <div class="card-body">
+                <i class="bi bi-pencil-square stat-icon"></i>
+                <h3 class="mb-0">{{ stats.attempts }}</h3>
+                <p class="text-muted mb-0 small">Quizzes Attempted</p>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="card stat-card h-100">
+            <div class="card-body">
+                <i class="bi bi-trophy stat-icon"></i>
+                <h3 class="mb-0">{{ stats.passed }}</h3>
+                <p class="text-muted mb-0 small">Quizzes Passed</p>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="card stat-card h-100">
+            <div class="card-body">
+                <i class="bi bi-bar-chart-line stat-icon"></i>
+                <h3 class="mb-0">{{ stats.best }}%</h3>
+                <p class="text-muted mb-0 small">Best Score</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ================= RECENT ATTEMPTS ================= -->
+<div class="card">
+    <div class="card-header bg-transparent d-flex justify-content-between align-items-center">
+        <h5 class="mb-0">Recent Attempts</h5>
+        <a href="{{ url_for('previous_results') }}" class="btn btn-sm btn-outline-primary">View all</a>
+    </div>
+    <div class="card-body p-0">
+        {% if recent %}
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Quiz</th>
+                        <th>Score</th>
+                        <th>Percentage</th>
+                        <th>Status</th>
+                        <th>Date</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r in recent %}
+                    <tr>
+                        <td>{{ r.title }}</td>
+                        <td>{{ r.score }}/{{ r.total_marks }}</td>
+                        <td>{{ r.percentage }}%</td>
+                        <td>
+                            <span class="badge {{ 'bg-success' if r.status == 'Pass' else 'bg-danger' }}">
+                                {{ r.status }}
+                            </span>
+                        </td>
+                        <td class="small text-muted">{{ r.attempted_at.strftime('%d %b %Y, %I:%M %p') }}</td>
+                        <td><a href="{{ url_for('result', result_id=r.id) }}" class="btn btn-sm btn-link">Details</a></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="text-center text-muted py-5">
+            <i class="bi bi-inbox display-6 d-block mb-2"></i>
+            You haven't attempted any quiz yet.
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

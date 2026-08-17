@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}Admin Dashboard | QuizMaster{% endblock %}
+
+{% block content %}
+<div class="mb-4">
+    <h2 class="mb-1">Admin Dashboard</h2>
+    <p class="text-muted mb-0">Overview of the entire quiz platform.</p>
+</div>
+
+<!-- ============ STAT CARDS ============ -->
+<div class="row g-4 mb-4">
+    <div class="col-6 col-lg-3">
+        <div class="card stat-card h-100">
+            <div class="card-body">
+                <i class="bi bi-people stat-icon"></i>
+                <h3 class="mb-0">{{ stats.students }}</h3>
+                <p class="text-muted mb-0 small">Registered Students</p>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="card stat-card h-100">
+            <div class="card-body">
+                <i class="bi bi-collection stat-icon"></i>
+                <h3 class="mb-0">{{ stats.quizzes }}</h3>
+                <p class="text-muted mb-0 small">Total Quizzes</p>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="card stat-card h-100">
+            <div class="card-body">
+                <i class="bi bi-question-circle stat-icon"></i>
+                <h3 class="mb-0">{{ stats.questions }}</h3>
+                <p class="text-muted mb-0 small">Total Questions</p>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="card stat-card h-100">
+            <div class="card-body">
+                <i class="bi bi-pencil-square stat-icon"></i>
+                <h3 class="mb-0">{{ stats.attempts }}</h3>
+                <p class="text-muted mb-0 small">Quiz Attempts</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ============ QUICK ACTIONS ============ -->
+<div class="row g-3 mb-4">
+    <div class="col-md-3 col-6">
+        <a href="{{ url_for('admin_add_quiz') }}" class="btn btn-primary w-100"><i class="bi bi-plus-circle me-1"></i>Add Quiz</a>
+    </div>
+    <div class="col-md-3 col-6">
+        <a href="{{ url_for('admin_quizzes') }}" class="btn btn-outline-primary w-100"><i class="bi bi-collection me-1"></i>Manage Quizzes</a>
+    </div>
+    <div class="col-md-3 col-6">
+        <a href="{{ url_for('admin_students') }}" class="btn btn-outline-primary w-100"><i class="bi bi-people me-1"></i>Students</a>
+    </div>
+    <div class="col-md-3 col-6">
+        <a href="{{ url_for('admin_results') }}" class="btn btn-outline-primary w-100"><i class="bi bi-clipboard-data me-1"></i>Results</a>
+    </div>
+</div>
+
+<!-- ============ RECENT ATTEMPTS ============ -->
+<div class="card">
+    <div class="card-header bg-transparent"><h5 class="mb-0">Recent Quiz Attempts</h5></div>
+    <div class="card-body p-0">
+        {% if recent %}
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead>
+                    <tr><th>Student</th><th>Quiz</th><th>Score</th><th>Status</th><th>Date</th></tr>
+                </thead>
+                <tbody>
+                    {% for r in recent %}
+                    <tr>
+                        <td>{{ r.student_name }}</td>
+                        <td>{{ r.quiz_title }}</td>
+                        <td>{{ r.score }}/{{ r.total_marks }} ({{ r.percentage }}%)</td>
+                        <td><span class="badge {{ 'bg-success' if r.status == 'Pass' else 'bg-danger' }}">{{ r.status }}</span></td>
+                        <td class="small text-muted">{{ r.attempted_at.strftime('%d %b %Y, %I:%M %p') }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="text-center text-muted py-5">No attempts yet.</div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
