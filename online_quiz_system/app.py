@@ -3,8 +3,9 @@ app.py
 ============================================================
 Online Quiz & Examination System  -  Main Flask application
 ------------------------------------------------------------
+DATABASE: Google Cloud Firestore (via the Firebase Admin SDK).
+
 This single file contains all the backend logic:
-  * Database connection helper
   * Authentication (register / login / logout)
   * Role-based access control (student vs admin)
   * Student routes (dashboard, quizzes, attempt, result, profile)
@@ -12,17 +13,23 @@ This single file contains all the backend logic:
 
 Security notes:
   * Passwords are hashed with Werkzeug (never stored in plain text).
-  * All database queries use parameterized queries (%s placeholders)
-    to prevent SQL injection.
+  * Firestore is a NoSQL document store, so there is no SQL and
+    therefore no SQL-injection surface. We still validate every input.
   * Sessions store only the user id / role; access is checked with
     decorators before every protected route.
+
+Firestore vs MySQL differences to keep in mind:
+  * Document ids are STRINGS (not auto-increment ints), so all the
+    <int:...> route converters became <string:...> (the default).
+  * There are no JOINs; we fetch related documents by their stored id.
+  * There are no foreign-key cascades; when we delete a quiz we also
+    delete its questions / results / answers ourselves.
 ============================================================
 """
 
 from functools import wraps
 from datetime import datetime
 
-import mysql.connector
 from flask import (
     Flask, render_template, request, redirect,
     url_for, session, flash, abort
@@ -30,6 +37,7 @@ from flask import (
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from config import Config
+import firebase_db as db   # our small Firestore helper module
 
 # ------------------------------------------------------------
 # App setup
@@ -38,47 +46,8 @@ app = Flask(__name__)
 app.config.from_object(Config)
 app.secret_key = Config.SECRET_KEY
 
-
-# ------------------------------------------------------------
-# Database helper
-# ------------------------------------------------------------
-def get_db():
-    """
-    Open a new MySQL connection.
-    We open a fresh connection per request for simplicity, which is
-    perfectly fine for a small college project.
-    """
-    return mysql.connector.connect(
-        host=Config.MYSQL_HOST,
-        user=Config.MYSQL_USER,
-        password=Config.MYSQL_PASSWORD,
-        database=Config.MYSQL_DB,
-        port=Config.MYSQL_PORT,
-    )
-
-
-def query_db(sql, args=(), one=False, commit=False):
-    """
-    Small helper that runs a query and returns results as dictionaries.
-
-    sql     -> the SQL string with %s placeholders
-    args    -> tuple of values that replace the placeholders (safe from injection)
-    one     -> if True, return a single row (or None)
-    commit  -> if True, commit the transaction (for INSERT/UPDATE/DELETE)
-    """
-    conn = get_db()
-    cursor = conn.cursor(dictionary=True)   # dictionary=True -> rows as dicts
-    try:
-        cursor.execute(sql, args)
-        if commit:
-            conn.commit()
-            last_id = cursor.lastrowid
-            return last_id
-        rows = cursor.fetchall()
-        return (rows[0] if rows else None) if one else rows
-    finally:
-        cursor.close()
-        conn.close()
+# Initialise Firebase once at startup so the first request is fast.
+db.init_firebase()
 
 
 # ------------------------------------------------------------
@@ -106,6 +75,14 @@ def admin_required(f):
     return wrapper
 
 
+# ------------------------------------------------------------
+# Small helper: attach the question count to a quiz dict.
+# ------------------------------------------------------------
+def _attach_question_count(quiz):
+    quiz["num_questions"] = db.count("questions", "quiz_id", quiz["id"])
+    return quiz
+
+
 # ============================================================
 # PUBLIC / GENERAL ROUTES
 # ============================================================
@@ -113,7 +90,7 @@ def admin_required(f):
 def index():
     """Home / landing page."""
     # Show a few quizzes on the home page as a preview.
-    quizzes = query_db("SELECT * FROM quizzes ORDER BY created_at DESC LIMIT 3")
+    quizzes = db.get_all("quizzes", order_by="created_at", direction="DESC", limit=3)
     return render_template("index.html", quizzes=quizzes)
 
 
@@ -141,18 +118,19 @@ def register():
             return render_template("register.html")
 
         # --- Duplicate email check ---
-        existing = query_db("SELECT id FROM users WHERE email = %s", (email,), one=True)
+        existing = db.find_one("users", "email", email)
         if existing:
             flash("An account with this email already exists.", "danger")
             return render_template("register.html")
 
         # --- Create the account with a hashed password ---
-        hashed = generate_password_hash(password)
-        query_db(
-            "INSERT INTO users (name, email, password, role) VALUES (%s, %s, %s, 'student')",
-            (name, email, hashed),
-            commit=True,
-        )
+        db.add_doc("users", {
+            "name": name,
+            "email": email,
+            "password": generate_password_hash(password),
+            "role": "student",
+            "created_at": db.SERVER_TIMESTAMP,
+        })
         flash("Registration successful! Please log in.", "success")
         return redirect(url_for("login"))
 
@@ -166,7 +144,7 @@ def login():
         email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
 
-        user = query_db("SELECT * FROM users WHERE email = %s", (email,), one=True)
+        user = db.find_one("users", "email", email)
 
         # Verify user exists, password matches, and role is student.
         if user and user["role"] == "student" and check_password_hash(user["password"], password):
@@ -199,26 +177,20 @@ def dashboard():
     """Student dashboard with quick stats."""
     uid = session["user_id"]
 
-    total_quizzes = query_db("SELECT COUNT(*) AS c FROM quizzes", one=True)["c"]
-    attempts = query_db("SELECT COUNT(*) AS c FROM results WHERE user_id = %s", (uid,), one=True)["c"]
-    passed = query_db(
-        "SELECT COUNT(*) AS c FROM results WHERE user_id = %s AND status = 'Pass'",
-        (uid,), one=True
-    )["c"]
+    total_quizzes = db.count("quizzes")
 
-    # Best (highest) percentage the student has scored so far.
-    best = query_db(
-        "SELECT MAX(percentage) AS best FROM results WHERE user_id = %s",
-        (uid,), one=True
-    )["best"] or 0
-
-    recent = query_db(
-        """SELECT r.*, q.title FROM results r
-           JOIN quizzes q ON q.id = r.quiz_id
-           WHERE r.user_id = %s
-           ORDER BY r.attempted_at DESC LIMIT 5""",
-        (uid,)
+    my_results = db.query_where(
+        "results", "user_id", uid, order_by="attempted_at", direction="DESC"
     )
+    attempts = len(my_results)
+    passed = sum(1 for r in my_results if r.get("status") == "Pass")
+    best = max((float(r.get("percentage") or 0) for r in my_results), default=0)
+
+    # Attach the quiz title to the 5 most recent results.
+    recent = my_results[:5]
+    for r in recent:
+        quiz = db.get_doc("quizzes", r.get("quiz_id"))
+        r["title"] = quiz["title"] if quiz else "Deleted quiz"
 
     stats = {
         "total_quizzes": total_quizzes,
@@ -233,39 +205,33 @@ def dashboard():
 @login_required
 def quizzes():
     """List all available quizzes for the student."""
-    all_quizzes = query_db("SELECT * FROM quizzes ORDER BY created_at DESC")
-    # Attach the real question count for each quiz.
+    all_quizzes = db.get_all("quizzes", order_by="created_at", direction="DESC")
     for q in all_quizzes:
-        q["num_questions"] = query_db(
-            "SELECT COUNT(*) AS c FROM questions WHERE quiz_id = %s", (q["id"],), one=True
-        )["c"]
+        _attach_question_count(q)
     return render_template("quizzes.html", quizzes=all_quizzes)
 
 
-@app.route("/quiz/<int:quiz_id>/instructions")
+@app.route("/quiz/<quiz_id>/instructions")
 @login_required
 def instructions(quiz_id):
     """Show quiz instructions before starting."""
-    quiz = query_db("SELECT * FROM quizzes WHERE id = %s", (quiz_id,), one=True)
+    quiz = db.get_doc("quizzes", quiz_id)
     if not quiz:
         abort(404)
-    num_questions = query_db(
-        "SELECT COUNT(*) AS c FROM questions WHERE quiz_id = %s", (quiz_id,), one=True
-    )["c"]
+    num_questions = db.count("questions", "quiz_id", quiz_id)
     return render_template("instructions.html", quiz=quiz, num_questions=num_questions)
 
 
-@app.route("/quiz/<int:quiz_id>/start")
+@app.route("/quiz/<quiz_id>/start")
 @login_required
 def start_quiz(quiz_id):
     """Render the quiz attempt page with all its questions."""
-    quiz = query_db("SELECT * FROM quizzes WHERE id = %s", (quiz_id,), one=True)
+    quiz = db.get_doc("quizzes", quiz_id)
     if not quiz:
         abort(404)
 
-    questions = query_db(
-        "SELECT * FROM questions WHERE quiz_id = %s ORDER BY id", (quiz_id,)
-    )
+    questions = db.query_where("questions", "quiz_id", quiz_id,
+                               order_by="created_at", direction="ASC")
     if not questions:
         flash("This quiz has no questions yet. Please try another quiz.", "warning")
         return redirect(url_for("quizzes"))
@@ -273,7 +239,7 @@ def start_quiz(quiz_id):
     return render_template("quiz.html", quiz=quiz, questions=questions)
 
 
-@app.route("/quiz/<int:quiz_id>/submit", methods=["POST"])
+@app.route("/quiz/<quiz_id>/submit", methods=["POST"])
 @login_required
 def submit_quiz(quiz_id):
     """
@@ -282,11 +248,12 @@ def submit_quiz(quiz_id):
     """
     uid = session["user_id"]
 
-    quiz = query_db("SELECT * FROM quizzes WHERE id = %s", (quiz_id,), one=True)
+    quiz = db.get_doc("quizzes", quiz_id)
     if not quiz:
         abort(404)
 
-    questions = query_db("SELECT * FROM questions WHERE quiz_id = %s ORDER BY id", (quiz_id,))
+    questions = db.query_where("questions", "quiz_id", quiz_id,
+                               order_by="created_at", direction="ASC")
     if not questions:
         flash("Cannot submit an empty quiz.", "danger")
         return redirect(url_for("quizzes"))
@@ -294,51 +261,48 @@ def submit_quiz(quiz_id):
     # --- Grade the quiz ---
     score = 0
     total_marks = 0
-    graded = []   # collected to store in the answers table afterwards
+    graded = []   # collected to store in the answers collection afterwards
 
     for q in questions:
-        total_marks += q["marks"]
-        selected = request.form.get("q_%d" % q["id"])   # e.g. 'A', 'B', ... or None
+        marks = int(q.get("marks") or 0)
+        total_marks += marks
+        selected = request.form.get("q_%s" % q["id"])   # 'A'..'D' or None
         is_correct = 1 if selected and selected == q["correct_answer"] else 0
         if is_correct:
-            score += q["marks"]
+            score += marks
         graded.append((q["id"], selected, is_correct))
 
     percentage = round((score / total_marks) * 100, 2) if total_marks else 0
-    status = "Pass" if score >= quiz["passing_marks"] else "Fail"
+    status = "Pass" if score >= int(quiz.get("passing_marks") or 0) else "Fail"
 
-    # --- Save the result row ---
-    result_id = query_db(
-        """INSERT INTO results (user_id, quiz_id, score, total_marks, percentage, status)
-           VALUES (%s, %s, %s, %s, %s, %s)""",
-        (uid, quiz_id, score, total_marks, percentage, status),
-        commit=True,
-    )
+    # --- Save the result document ---
+    result_id = db.add_doc("results", {
+        "user_id": uid,
+        "quiz_id": quiz_id,
+        "score": score,
+        "total_marks": total_marks,
+        "percentage": percentage,
+        "status": status,
+        "attempted_at": db.SERVER_TIMESTAMP,
+    })
 
     # --- Save each individual answer ---
     for question_id, selected, is_correct in graded:
-        query_db(
-            """INSERT INTO answers (result_id, question_id, selected_answer, is_correct)
-               VALUES (%s, %s, %s, %s)""",
-            (result_id, question_id, selected, is_correct),
-            commit=True,
-        )
+        db.add_doc("answers", {
+            "result_id": result_id,
+            "question_id": question_id,
+            "selected_answer": selected,
+            "is_correct": is_correct,
+        })
 
     return redirect(url_for("result", result_id=result_id))
 
 
-@app.route("/result/<int:result_id>")
+@app.route("/result/<result_id>")
 @login_required
 def result(result_id):
     """Show the detailed result of a single attempt."""
-    result = query_db(
-        """SELECT r.*, q.title AS quiz_title, u.name AS student_name
-           FROM results r
-           JOIN quizzes q ON q.id = r.quiz_id
-           JOIN users u ON u.id = r.user_id
-           WHERE r.id = %s""",
-        (result_id,), one=True
-    )
+    result = db.get_doc("results", result_id)
     if not result:
         abort(404)
 
@@ -346,12 +310,16 @@ def result(result_id):
     if session.get("role") != "admin" and result["user_id"] != session["user_id"]:
         abort(403)
 
-    answers = query_db(
-        "SELECT * FROM answers WHERE result_id = %s", (result_id,)
-    )
+    # Enrich with quiz title and student name (Firestore has no JOINs).
+    quiz = db.get_doc("quizzes", result.get("quiz_id"))
+    student = db.get_doc("users", result.get("user_id"))
+    result["quiz_title"] = quiz["title"] if quiz else "Deleted quiz"
+    result["student_name"] = student["name"] if student else "Unknown"
+
+    answers = db.query_where("answers", "result_id", result_id)
     total_questions = len(answers)
-    attempted = sum(1 for a in answers if a["selected_answer"])
-    correct = sum(1 for a in answers if a["is_correct"])
+    attempted = sum(1 for a in answers if a.get("selected_answer"))
+    correct = sum(1 for a in answers if a.get("is_correct"))
     wrong = attempted - correct
 
     summary = {
@@ -368,14 +336,13 @@ def result(result_id):
 def previous_results():
     """List all previous attempts of the logged-in student."""
     uid = session["user_id"]
-    results = query_db(
-        """SELECT r.*, q.title AS quiz_title
-           FROM results r
-           JOIN quizzes q ON q.id = r.quiz_id
-           WHERE r.user_id = %s
-           ORDER BY r.attempted_at DESC""",
-        (uid,)
+    results = db.query_where(
+        "results", "user_id", uid, order_by="attempted_at", direction="DESC"
     )
+    # Attach the quiz title to each result.
+    for r in results:
+        quiz = db.get_doc("quizzes", r.get("quiz_id"))
+        r["quiz_title"] = quiz["title"] if quiz else "Deleted quiz"
     return render_template("results.html", results=results)
 
 
@@ -393,23 +360,19 @@ def profile():
             flash("Name cannot be empty.", "danger")
             return redirect(url_for("profile"))
 
+        updates = {"name": name}
         if new_password:
             if len(new_password) < 6:
                 flash("New password must be at least 6 characters.", "danger")
                 return redirect(url_for("profile"))
-            hashed = generate_password_hash(new_password)
-            query_db(
-                "UPDATE users SET name = %s, password = %s WHERE id = %s",
-                (name, hashed, uid), commit=True
-            )
-        else:
-            query_db("UPDATE users SET name = %s WHERE id = %s", (name, uid), commit=True)
+            updates["password"] = generate_password_hash(new_password)
 
+        db.update_doc("users", uid, updates)
         session["name"] = name
         flash("Profile updated successfully.", "success")
         return redirect(url_for("profile"))
 
-    user = query_db("SELECT * FROM users WHERE id = %s", (uid,), one=True)
+    user = db.get_doc("users", uid)
     return render_template("profile.html", user=user)
 
 
@@ -423,7 +386,7 @@ def admin_login():
         email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
 
-        user = query_db("SELECT * FROM users WHERE email = %s", (email,), one=True)
+        user = db.find_one("users", "email", email)
         if user and user["role"] == "admin" and check_password_hash(user["password"], password):
             session.clear()
             session["user_id"] = user["id"]
@@ -445,18 +408,17 @@ def admin_login():
 def admin_dashboard():
     """Admin overview dashboard with counts."""
     stats = {
-        "students": query_db("SELECT COUNT(*) AS c FROM users WHERE role='student'", one=True)["c"],
-        "quizzes": query_db("SELECT COUNT(*) AS c FROM quizzes", one=True)["c"],
-        "questions": query_db("SELECT COUNT(*) AS c FROM questions", one=True)["c"],
-        "attempts": query_db("SELECT COUNT(*) AS c FROM results", one=True)["c"],
+        "students": db.count("users", "role", "student"),
+        "quizzes": db.count("quizzes"),
+        "questions": db.count("questions"),
+        "attempts": db.count("results"),
     }
-    recent = query_db(
-        """SELECT r.*, u.name AS student_name, q.title AS quiz_title
-           FROM results r
-           JOIN users u ON u.id = r.user_id
-           JOIN quizzes q ON q.id = r.quiz_id
-           ORDER BY r.attempted_at DESC LIMIT 8"""
-    )
+    recent = db.get_all("results", order_by="attempted_at", direction="DESC", limit=8)
+    for r in recent:
+        student = db.get_doc("users", r.get("user_id"))
+        quiz = db.get_doc("quizzes", r.get("quiz_id"))
+        r["student_name"] = student["name"] if student else "Unknown"
+        r["quiz_title"] = quiz["title"] if quiz else "Deleted quiz"
     return render_template("admin/dashboard.html", stats=stats, recent=recent)
 
 
@@ -464,22 +426,24 @@ def admin_dashboard():
 @app.route("/admin/students")
 @admin_required
 def admin_students():
-    students = query_db(
-        "SELECT * FROM users WHERE role = 'student' ORDER BY created_at DESC"
+    students = db.query_where(
+        "users", "role", "student", order_by="created_at", direction="DESC"
     )
-    # Attach attempt count per student.
     for s in students:
-        s["attempts"] = query_db(
-            "SELECT COUNT(*) AS c FROM results WHERE user_id = %s", (s["id"],), one=True
-        )["c"]
+        s["attempts"] = db.count("results", "user_id", s["id"])
     return render_template("admin/students.html", students=students)
 
 
-@app.route("/admin/students/delete/<int:student_id>", methods=["POST"])
+@app.route("/admin/students/delete/<student_id>", methods=["POST"])
 @admin_required
 def admin_delete_student(student_id):
-    query_db("DELETE FROM users WHERE id = %s AND role = 'student'", (student_id,), commit=True)
-    flash("Student deleted.", "info")
+    # Only delete if the target really is a student (never delete an admin).
+    target = db.get_doc("users", student_id)
+    if target and target.get("role") == "student":
+        db.delete_doc("users", student_id)
+        flash("Student deleted.", "info")
+    else:
+        flash("Student not found.", "warning")
     return redirect(url_for("admin_students"))
 
 
@@ -487,11 +451,9 @@ def admin_delete_student(student_id):
 @app.route("/admin/quizzes")
 @admin_required
 def admin_quizzes():
-    quizzes = query_db("SELECT * FROM quizzes ORDER BY created_at DESC")
+    quizzes = db.get_all("quizzes", order_by="created_at", direction="DESC")
     for q in quizzes:
-        q["num_questions"] = query_db(
-            "SELECT COUNT(*) AS c FROM questions WHERE quiz_id = %s", (q["id"],), one=True
-        )["c"]
+        _attach_question_count(q)
     return render_template("admin/quizzes.html", quizzes=quizzes)
 
 
@@ -510,13 +472,15 @@ def admin_add_quiz():
             flash("Quiz title is required.", "danger")
             return render_template("admin/add_quiz.html", quiz=None)
 
-        query_db(
-            """INSERT INTO quizzes (title, description, category, duration, total_marks, passing_marks)
-               VALUES (%s, %s, %s, %s, %s, %s)""",
-            (title, description, category, int(duration or 0),
-             int(total_marks or 0), int(passing_marks or 0)),
-            commit=True,
-        )
+        db.add_doc("quizzes", {
+            "title": title,
+            "description": description,
+            "category": category,
+            "duration": int(duration or 0),
+            "total_marks": int(total_marks or 0),
+            "passing_marks": int(passing_marks or 0),
+            "created_at": db.SERVER_TIMESTAMP,
+        })
         flash("Quiz created. Now add some questions.", "success")
         return redirect(url_for("admin_quizzes"))
 
@@ -524,10 +488,10 @@ def admin_add_quiz():
     return render_template("admin/add_quiz.html", quiz=None)
 
 
-@app.route("/admin/quizzes/edit/<int:quiz_id>", methods=["GET", "POST"])
+@app.route("/admin/quizzes/edit/<quiz_id>", methods=["GET", "POST"])
 @admin_required
 def admin_edit_quiz(quiz_id):
-    quiz = query_db("SELECT * FROM quizzes WHERE id = %s", (quiz_id,), one=True)
+    quiz = db.get_doc("quizzes", quiz_id)
     if not quiz:
         abort(404)
 
@@ -543,13 +507,14 @@ def admin_edit_quiz(quiz_id):
             flash("Quiz title is required.", "danger")
             return render_template("admin/add_quiz.html", quiz=quiz)
 
-        query_db(
-            """UPDATE quizzes SET title=%s, description=%s, category=%s,
-               duration=%s, total_marks=%s, passing_marks=%s WHERE id=%s""",
-            (title, description, category, int(duration or 0),
-             int(total_marks or 0), int(passing_marks or 0), quiz_id),
-            commit=True,
-        )
+        db.update_doc("quizzes", quiz_id, {
+            "title": title,
+            "description": description,
+            "category": category,
+            "duration": int(duration or 0),
+            "total_marks": int(total_marks or 0),
+            "passing_marks": int(passing_marks or 0),
+        })
         flash("Quiz updated.", "success")
         return redirect(url_for("admin_quizzes"))
 
@@ -557,30 +522,44 @@ def admin_edit_quiz(quiz_id):
     return render_template("admin/add_quiz.html", quiz=quiz)
 
 
-@app.route("/admin/quizzes/delete/<int:quiz_id>", methods=["POST"])
+@app.route("/admin/quizzes/delete/<quiz_id>", methods=["POST"])
 @admin_required
 def admin_delete_quiz(quiz_id):
-    # ON DELETE CASCADE removes related questions/results/answers automatically.
-    query_db("DELETE FROM quizzes WHERE id = %s", (quiz_id,), commit=True)
-    flash("Quiz deleted.", "info")
+    """
+    Firestore has no ON DELETE CASCADE, so we manually remove the
+    quiz's questions, its results, and the answers of those results.
+    """
+    # Delete questions belonging to this quiz.
+    for q in db.query_where("questions", "quiz_id", quiz_id):
+        db.delete_doc("questions", q["id"])
+
+    # Delete results (and their answers) belonging to this quiz.
+    for r in db.query_where("results", "quiz_id", quiz_id):
+        for a in db.query_where("answers", "result_id", r["id"]):
+            db.delete_doc("answers", a["id"])
+        db.delete_doc("results", r["id"])
+
+    db.delete_doc("quizzes", quiz_id)
+    flash("Quiz and all its questions/results were deleted.", "info")
     return redirect(url_for("admin_quizzes"))
 
 
 # ---------- Manage questions ----------
-@app.route("/admin/quizzes/<int:quiz_id>/questions")
+@app.route("/admin/quizzes/<quiz_id>/questions")
 @admin_required
 def admin_questions(quiz_id):
-    quiz = query_db("SELECT * FROM quizzes WHERE id = %s", (quiz_id,), one=True)
+    quiz = db.get_doc("quizzes", quiz_id)
     if not quiz:
         abort(404)
-    questions = query_db("SELECT * FROM questions WHERE quiz_id = %s ORDER BY id", (quiz_id,))
+    questions = db.query_where("questions", "quiz_id", quiz_id,
+                               order_by="created_at", direction="ASC")
     return render_template("admin/questions.html", quiz=quiz, questions=questions)
 
 
-@app.route("/admin/quizzes/<int:quiz_id>/questions/add", methods=["POST"])
+@app.route("/admin/quizzes/<quiz_id>/questions/add", methods=["POST"])
 @admin_required
 def admin_add_question(quiz_id):
-    quiz = query_db("SELECT id FROM quizzes WHERE id = %s", (quiz_id,), one=True)
+    quiz = db.get_doc("quizzes", quiz_id)
     if not quiz:
         abort(404)
 
@@ -596,21 +575,25 @@ def admin_add_question(quiz_id):
         flash("Please fill all question fields and select a valid correct answer.", "danger")
         return redirect(url_for("admin_questions", quiz_id=quiz_id))
 
-    query_db(
-        """INSERT INTO questions
-           (quiz_id, question_text, option_a, option_b, option_c, option_d, correct_answer, marks)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-        (quiz_id, text, a, b, c, d, correct, int(marks or 1)),
-        commit=True,
-    )
+    db.add_doc("questions", {
+        "quiz_id": quiz_id,
+        "question_text": text,
+        "option_a": a,
+        "option_b": b,
+        "option_c": c,
+        "option_d": d,
+        "correct_answer": correct,
+        "marks": int(marks or 1),
+        "created_at": db.SERVER_TIMESTAMP,
+    })
     flash("Question added.", "success")
     return redirect(url_for("admin_questions", quiz_id=quiz_id))
 
 
-@app.route("/admin/questions/edit/<int:question_id>", methods=["POST"])
+@app.route("/admin/questions/edit/<question_id>", methods=["POST"])
 @admin_required
 def admin_edit_question(question_id):
-    question = query_db("SELECT * FROM questions WHERE id = %s", (question_id,), one=True)
+    question = db.get_doc("questions", question_id)
     if not question:
         abort(404)
 
@@ -626,45 +609,52 @@ def admin_edit_question(question_id):
         flash("Please fill all question fields and select a valid correct answer.", "danger")
         return redirect(url_for("admin_questions", quiz_id=question["quiz_id"]))
 
-    query_db(
-        """UPDATE questions SET question_text=%s, option_a=%s, option_b=%s,
-           option_c=%s, option_d=%s, correct_answer=%s, marks=%s WHERE id=%s""",
-        (text, a, b, c, d, correct, int(marks or 1), question_id),
-        commit=True,
-    )
+    db.update_doc("questions", question_id, {
+        "question_text": text,
+        "option_a": a,
+        "option_b": b,
+        "option_c": c,
+        "option_d": d,
+        "correct_answer": correct,
+        "marks": int(marks or 1),
+    })
     flash("Question updated.", "success")
     return redirect(url_for("admin_questions", quiz_id=question["quiz_id"]))
 
 
-@app.route("/admin/questions/delete/<int:question_id>", methods=["POST"])
+@app.route("/admin/questions/delete/<question_id>", methods=["POST"])
 @admin_required
 def admin_delete_question(question_id):
-    question = query_db("SELECT quiz_id FROM questions WHERE id = %s", (question_id,), one=True)
+    question = db.get_doc("questions", question_id)
     if not question:
         abort(404)
-    query_db("DELETE FROM questions WHERE id = %s", (question_id,), commit=True)
+    quiz_id = question["quiz_id"]
+    db.delete_doc("questions", question_id)
     flash("Question deleted.", "info")
-    return redirect(url_for("admin_questions", quiz_id=question["quiz_id"]))
+    return redirect(url_for("admin_questions", quiz_id=quiz_id))
 
 
 # ---------- View / manage results ----------
 @app.route("/admin/results")
 @admin_required
 def admin_results():
-    results = query_db(
-        """SELECT r.*, u.name AS student_name, u.email, q.title AS quiz_title
-           FROM results r
-           JOIN users u ON u.id = r.user_id
-           JOIN quizzes q ON q.id = r.quiz_id
-           ORDER BY r.attempted_at DESC"""
-    )
+    results = db.get_all("results", order_by="attempted_at", direction="DESC")
+    for r in results:
+        student = db.get_doc("users", r.get("user_id"))
+        quiz = db.get_doc("quizzes", r.get("quiz_id"))
+        r["student_name"] = student["name"] if student else "Unknown"
+        r["email"] = student["email"] if student else ""
+        r["quiz_title"] = quiz["title"] if quiz else "Deleted quiz"
     return render_template("admin/results.html", results=results)
 
 
-@app.route("/admin/results/delete/<int:result_id>", methods=["POST"])
+@app.route("/admin/results/delete/<result_id>", methods=["POST"])
 @admin_required
 def admin_delete_result(result_id):
-    query_db("DELETE FROM results WHERE id = %s", (result_id,), commit=True)
+    # Remove the result and its answer documents.
+    for a in db.query_where("answers", "result_id", result_id):
+        db.delete_doc("answers", a["id"])
+    db.delete_doc("results", result_id)
     flash("Result deleted.", "info")
     return redirect(url_for("admin_results"))
 
